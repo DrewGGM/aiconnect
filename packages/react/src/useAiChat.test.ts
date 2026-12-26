@@ -177,6 +177,23 @@ test('stop flags the turn it cut, and a stop or a question once the answer ended
   assert.deepEqual(turns().map(({ stopped }) => stopped), [true, undefined, undefined]);
 });
 
+// From #1631: the cut words stay on the page with the failure under them, so the visitor knows the answer is not
+// whole, and they stay out of what the model reads for the next question.
+test('an answer its token limit cut after some text shows the failure, and stays out of the transcript', async () => {
+  const cut = 'To add a monitor, open Monitors and sel';
+  const session: ProviderSession = { providerId: 'aiwallet', model: 'm', chat: async (request) => {
+    request.onText?.(cut);
+    return { message: { role: 'assistant', content: cut }, finishReason: 'length', model: 'm' };
+  } };
+  const { chat, turns, transcript } = useConnectedChat(session);
+  await chat.send('How do I add a monitor?');
+  assert.deepEqual(turns().map(({ answer, failed }) => ({ answer, failed })), [{ answer: cut, failed: true }]);
+  assert.deepEqual(transcript().map(({ role }) => role), ['system']);
+  const { cause, ...failure } = cells.values[7] as AnswerFailure;
+  assert.deepEqual(failure, { text: builtInFailureMessages.en.codes.answer_interrupted, code: 'answer_interrupted' });
+  assert.equal((cause as Error).message, 'The answer was cut after some of its text, with the finish reason length');
+});
+
 test('an answer filtered to no text after its tool ran keeps the tool\'s step, which Try again continues', async () => {
   const replies: ChatResponse[] = [
     { message: { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'search', arguments: {} }] },

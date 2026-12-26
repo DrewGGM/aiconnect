@@ -246,12 +246,19 @@ function hasToolResults(run: ConversationRun): boolean {
   return run.added.some((added) => added.role === 'tool');
 }
 
-// An answer that ends without any text leaves the visitor a blank turn: the token limit cut it before its text,
-// as it cuts a reasoning model that spent its tokens thinking, or the provider's filter stopped it. A model that
-// ends normally once its tools ran may add nothing, since the site shows the tools' results. An answer the
-// visitor stopped ends as they asked.
-function refuseEmptyAnswer(run: ConversationRun, { message, finishReason }: ChatResponse): void {
-  if (message.content.trim() || run.options.signal?.aborted) {
+// An answer the token limit or the provider's filter cut after some of its text reads as whole, and a visitor who
+// follows its steps stops where the text stops. An answer that ends without any text leaves the visitor a blank turn:
+// the token limit cut it before its text, as it cuts a reasoning model that spent its tokens thinking, or the
+// provider's filter stopped it. A model that ends normally once its tools ran may add nothing, since the site shows
+// the tools' results. An answer the visitor stopped ends as they asked.
+function refuseCutAnswer(run: ConversationRun, { message, finishReason }: ChatResponse): void {
+  if (run.options.signal?.aborted) {
+    return;
+  }
+  if (message.content.trim()) {
+    if (finishReason === 'length' || finishReason === 'contentFilter') {
+      throw interrupted(`The answer was cut after some of its text, with the finish reason ${finishReason}`);
+    }
     return;
   }
   if (finishReason !== 'stop' || !hasToolResults(run)) {
@@ -477,7 +484,7 @@ export async function runConversation(options: ConversationOptions): Promise<Cha
     refuseCutToolCalls(response);
     const message = withReadArguments(response.message);
     if (!tools || !offered || !message.toolCalls?.length) {
-      refuseEmptyAnswer(run, response);
+      refuseCutAnswer(run, response);
       run.added.push(concluding(message));
       return run.added;
     }
